@@ -21,7 +21,9 @@ function refreshCookieOptions(maxAge?: number) {
   return {
     httpOnly: true,
     secure: env.COOKIE_SECURE,
-    sameSite: "lax" as const,
+    // Behind HTTPS with a separate API domain the refresh cookie is cross-site,
+    // which browsers only send with SameSite=None. Local HTTP stays Lax.
+    sameSite: env.COOKIE_SECURE ? ("none" as const) : ("lax" as const),
     path: "/api/auth",
     ...(maxAge === undefined ? {} : { maxAge }),
   };
