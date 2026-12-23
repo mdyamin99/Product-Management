@@ -21,8 +21,31 @@ type ProductSource = "CACHE" | "DATABASE";
 // Re-exported so existing importers keep working from a single definition.
 export { AppError };
 
+/**
+ * Process-local cache used when Redis is not connected (serverless
+ * deployment, or a local run without the Redis container). It has the same
+ * TTL semantics as the Redis path, scoped to the lifetime of the instance.
+ */
+const memoryCache = new Map<string, { value: string; expiresAt: number }>();
+
 async function readCache<T>(key: string): Promise<T | null> {
-  if (!redis.isReady) return null;
+  if (!redis.isReady) {
+    const entry = memoryCache.get(key);
+
+    if (entry === undefined) return null;
+
+    if (entry.expiresAt <= Date.now()) {
+      memoryCache.delete(key);
+      return null;
+    }
+
+    try {
+      return JSON.parse(entry.value) as T;
+    } catch {
+      memoryCache.delete(key);
+      return null;
+    }
+  }
 
   try {
     const value = await redis.get(key);
@@ -34,7 +57,19 @@ async function readCache<T>(key: string): Promise<T | null> {
 }
 
 async function writeCache(key: string, value: unknown): Promise<void> {
-  if (!redis.isReady) return;
+  if (!redis.isReady) {
+    if (memoryCache.size >= 500) {
+      const oldest = memoryCache.keys().next().value;
+
+      if (oldest !== undefined) memoryCache.delete(oldest);
+    }
+
+    memoryCache.set(key, {
+      value: JSON.stringify(value),
+      expiresAt: Date.now() + env.CACHE_TTL_SECONDS * 1000,
+    });
+    return;
+  }
 
   try {
     await redis.set(key, JSON.stringify(value), {
@@ -46,6 +81,12 @@ async function writeCache(key: string, value: unknown): Promise<void> {
 }
 
 async function invalidateProductCache(id?: number): Promise<void> {
+  memoryCache.delete(PRODUCT_LIST_KEY);
+
+  if (id !== undefined) {
+    memoryCache.delete(`${PRODUCT_KEY_PREFIX}${id}`);
+  }
+
   if (!redis.isReady) return;
 
   try {
