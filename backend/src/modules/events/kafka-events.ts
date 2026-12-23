@@ -8,6 +8,7 @@ import {
   kafkaProducer,
 } from "../../config/kafka.js";
 import { publishToRabbit } from "../../config/rabbitmq.js";
+import { recordProductActivity } from "./product-activity.js";
 import {
   productEventSchema,
   type ProductEvent,
@@ -25,11 +26,6 @@ export async function publishProductEvent(
   type: ProductEventType,
   data: { id?: number } & Record<string, unknown>,
 ): Promise<void> {
-  if (!isKafkaReady()) {
-    console.warn(`Kafka not connected; dropping ${type} event`);
-    return;
-  }
-
   const event: ProductEvent = {
     eventId: randomUUID(),
     type,
@@ -37,6 +33,13 @@ export async function publishProductEvent(
     ...(data.id === undefined ? {} : { productId: data.id }),
     data,
   };
+
+  if (!isKafkaReady()) {
+    // No broker (local run without Kafka, or the serverless deployment):
+    // record the event straight into the activity feed instead of dropping it.
+    await recordProductActivity(event);
+    return;
+  }
 
   try {
     await kafkaProducer.send({

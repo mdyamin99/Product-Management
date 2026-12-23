@@ -67,3 +67,19 @@ model PasswordResetToken {
 
   @@index([userId])
 }
+
+/// Durable fallback for the product activity feed when Redis/RabbitMQ are not
+/// reachable (e.g. the serverless deployment): each product event is stored
+/// here directly so the dashboard Activity tab still reflects real traffic.
+model ProductActivity {
+  id         Int      @id @default(autoincrement())
+  eventId    String   @unique @db.VarChar(64)
+  type       String   @db.VarChar(40)
+  productId  Int?
+  occurredAt DateTime
+  source     String?  @db.VarChar(20)
+  name       String?  @db.VarChar(150)
+  createdAt  DateTime @default(now())
+
+  @@index([occurredAt])
+}
